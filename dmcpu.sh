@@ -147,8 +147,8 @@ start_service() {
         return 1
     fi
     
-    # Start service in background and capture PID
-    eval "$command" &
+    # Start service in background with nohup and capture PID
+    nohup bash -c "$command" > /dev/null 2>&1 &
     local pid=$!
     
     # Save PID
