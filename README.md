@@ -12,25 +12,50 @@ dmcpu (Docker MCP Up) is a bash script that orchestrates and manages multiple MC
 - **Status Monitoring**: Real-time service status display
 - **Graceful Shutdown**: Clean termination of all services
 
-## 🏗️ Architecture
+## 💻 Installation & Setup
 
-### Services Managed
+### Quick Setup (Recommended)
 
-| Service | Port | Description |
-|---------|------|-------------|
-| Docker MCP Gateway | 8811 | Main MCP gateway service |
-| MCPO Docker MCP | 7001 | Orchestrator for Docker MCP |
-| Archon MCP | 8051 | Knowledge management system |
-| MCPO Archon | 7000 | Orchestrator for Archon |
-| Crawl4AI | 11235 | Web crawling service |
-| MCPO Crawl4AI | 7002 | Orchestrator for Crawl4AI |
+1. **Clone the repository to your home folder:**
+   ```bash
+   cd ~
+   git clone https://github.com/lfontanez/tool-dmcpu.git
+   ```
 
-### Service Dependencies
+2. **Create an alias for convenient usage:**
+   ```bash
+   # Create symlink in ~/.local/bin (ensure directory exists)
+   mkdir -p ~/.local/bin
+   ln -sf ~/tool-dmcpu/dmcpu.sh ~/.local/bin/dmcpu
+   
+   # Make executable
+   chmod +x ~/.local/bin/dmcpu
+   ```
 
-- **Docker MCP Gateway**: Uses `docker mcp gateway`
-- **MCPO Services**: Uses `uvx mcpo` and `npx mcp-remote`
-- **Archon**: Docker container from `/home/lfontanez/dev/archon/`
-- **Crawl4AI**: Docker container named `crawl4ai`
+3. **Add ~/.local/bin to your PATH (if not already):**
+   ```bash
+   # Add to ~/.bashrc, ~/.zshrc, or your shell profile
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+   source ~/.bashrc
+   ```
+
+4. **Verify installation:**
+   ```bash
+   dmcpu --help
+   ```
+
+### Manual Setup
+
+If you prefer to keep the repository elsewhere:
+
+```bash
+# Clone to any location
+cd /path/to/your/preferred/location
+
+# Create alias
+ln -sf /path/to/your/preferred/location/tool-dmcpu/dmcpu.sh ~/.local/bin/dmcpu
+chmod +x ~/.local/bin/dmcpu
+```
 
 ## 📋 Prerequisites
 
@@ -48,27 +73,27 @@ dmcpu (Docker MCP Up) is a bash script that orchestrates and manages multiple MC
 
 ### Start All Services
 ```bash
-./dmcpu.sh --start
+dmcpu --start
 ```
 
 ### Stop All Services
 ```bash
-./dmcpu.sh --kill
+dmcpu --kill
 ```
 
 ### Check Service Status
 ```bash
-./dmcpu.sh --status
+dmcpu --status
 ```
 
 ### Display ASCII Logo
 ```bash
-./dmcpu.sh --ascii
+dmcpu --ascii
 ```
 
 ### Show Help
 ```bash
-./dmcpu.sh --help
+dmcpu --help
 ```
 
 ## 🔧 Service Startup Order
@@ -169,6 +194,8 @@ To add a new service:
 5. Submit a pull request
 
 ## 📄 License
+
+MIT License - See LICENSE file for details
 
 Created by Leamsi Fontánez (leamsi.fontanez@gmail.com)
 
