@@ -318,6 +318,7 @@ start_all() {
 show_status() {
     echo -e "\n${BLUE}Service Status:${NC}"
     
+    # Check MCPO ports
     for port in "${PORTS[@]}"; do
         if lsof -ti :"$port" &>/dev/null; then
             echo -e "  Port $port: ${GREEN}Running${NC}"
@@ -326,8 +327,24 @@ show_status() {
         fi
     done
     
-    echo ""
-    echo -e "${BLUE}Service URLs:${NC}"
+    # Check Docker container status
+    echo -e "\n${BLUE}Container Status:${NC}"
+    
+    # Check Archon container
+    if docker compose -f /home/lfontanez/dev/archon/docker-compose.yml ps | grep -q "Up"; then
+        echo -e "  Archon Container: ${GREEN}Running${NC}"
+    else
+        echo -e "  Archon Container: ${RED}Stopped${NC}"
+    fi
+    
+    # Check Crawl4ai container
+    if docker container inspect -f '{{.State.Running}}' crawl4ai 2>/dev/null | grep -q "true"; then
+        echo -e "  Crawl4ai Container: ${GREEN}Running${NC}"
+    else
+        echo -e "  Crawl4ai Container: ${RED}Stopped${NC}"
+    fi
+    
+    echo -e "\n${BLUE}Service URLs:${NC}"
     if lsof -ti :"$GATEWAY_PORT" &>/dev/null; then
         echo -e "  Gateway: ${GREEN}https://localhost:$GATEWAY_PORT${NC}"
     fi
