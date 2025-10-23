@@ -1,0 +1,411 @@
+#!/bin/bash
+set -euo pipefail  # Exit on error, undefined vars, pipe failures
+
+# Colors and Emoji
+readonly RED='\033[0;31m'
+readonly GREEN='\033[0;32m'
+readonly BLUE='\033[0;34m'
+readonly YELLOW='\033[1;33m'
+readonly NC='\033[0m'
+readonly INFO="👉"
+readonly SUCCESS="✅"
+readonly ERROR="❌"
+readonly WARNING="⚠️"
+
+# Configuration
+readonly SCRIPT_NAME="$(basename "$0")"
+readonly PID_DIR="/tmp/dockermcp"
+readonly PORTS=(8811 7000 7001 7002)
+readonly GATEWAY_PORT=8811
+readonly ARCHON_PORT=8051
+readonly C4AI_PORT=11235
+readonly ARCHON_MCP_PORT=7000
+readonly DOCKER_MCP_PORT=7001
+readonly C4AI_MCP_PORT=7002
+
+# ASCII Docker Whale Logo
+readonly BLUE_WHALE=$(cat << 'EOF'
+        .
+       ":"
+     ___:____     |"\/"|
+   ,'        `.    \  /
+   |  O        \___/  |
+ ~^~^~^~^~^~^~^~^~^~^~^~^~
+EOF
+)
+
+# Logging functions
+log_info() { echo -e "${INFO} $*${NC}"; }
+log_success() { echo -e "${SUCCESS} ${GREEN}$*${NC}"; }
+log_error() { echo -e "${ERROR} ${RED}$*${NC}" >&2; }
+log_warning() { echo -e "${WARNING} ${YELLOW}$*${NC}"; }
+
+# Function to display ASCII logo with custom colors
+show_ascii() {
+    echo -e "\n${BLUE}${BLUE_WHALE}${NC}\n"
+    echo -e "${YELLOW}Docker MCP Up${NC} ${BLUE}(dmcpu)${NC}"
+    echo -e "Version: 1.0.1"
+    echo ""
+    echo -e "Created by: Leamsi Fontánez (leamsi.fontanez@gmail.com)"
+    echo ""
+    echo -e "${GREEN}R1 Software${NC}"
+    echo -e "${NC}The soul is in the software${NC}"
+    echo ""
+
+}
+
+check_dependencies() {
+    local deps=("docker" "lsof" "uvx" "npx")
+    local missing=()
+    
+    for dep in "${deps[@]}"; do
+        if ! command -v "$dep" &> /dev/null; then
+            missing+=("$dep")
+        fi
+    done
+    
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        log_error "Missing dependencies: ${missing[*]}"
+        log_error "Please install the missing dependencies and try again."
+        exit 1
+    fi
+}
+
+create_pid_dir() {
+    if [[ ! -d "$PID_DIR" ]]; then
+        mkdir -p "$PID_DIR" || {
+            log_error "Failed to create PID directory: $PID_DIR"
+            exit 1
+        }
+    fi
+}
+
+kill_all() {
+    kill_by_port
+    stop_archon
+    stop_crawl4ai
+    return 0
+}
+
+# Improved port killing with better error handling
+kill_by_port() {
+    log_info "Stopping services on ports: ${PORTS[*]}..."
+    
+    local killed_any=false
+    
+    for port in "${PORTS[@]}"; do
+        # Validate port number
+        if ! [[ "$port" =~ ^[0-9]+$ ]] || [[ "$port" -lt 1 || "$port" -gt 65535 ]]; then
+            log_warning "Invalid port number: $port"
+            continue
+        fi
+        
+        # Get PIDs more safely
+        local pids
+        pids=$(lsof -ti :"$port" 2>/dev/null || true)
+        
+        if [[ -n "$pids" ]]; then
+            log_info "Stopping processes on port $port (PIDs: $pids)..."
+            for pid in $pids; do
+                if kill -0 "$pid" 2>/dev/null; then
+                    if kill -TERM "$pid" 2>/dev/null; then
+                        # Give process time to terminate gracefully
+                        sleep 2
+                        # Force kill if still running
+                        if kill -0 "$pid" 2>/dev/null; then
+                            kill -KILL "$pid" 2>/dev/null || true
+                        fi
+                        killed_any=true
+                    fi
+                fi
+            done
+        fi
+    done
+    
+    # Clean up PID files
+    rm -f "$PID_DIR"/*.pid 2>/dev/null || true
+    
+    if [[ "$killed_any" == true ]]; then
+        log_success "Services stopped successfully!"
+    else
+        log_info "No services were running on specified ports."
+    fi
+}
+
+# Improved service starting with better error handling
+start_service() {
+    local service_name="$1"
+    local port="$2"
+    local command="$3"
+    local pid_file="$PID_DIR/${service_name// /_}.pid"  # Replace spaces with underscores
+    
+    log_info "Starting $service_name on port $port..."
+    
+    # Check if port is already in use
+    if lsof -ti :"$port" &>/dev/null; then
+        log_error "Port $port is already in use!"
+        return 1
+    fi
+    
+    # Start service in background and capture PID
+    eval "$command" &
+    local pid=$!
+    
+    # Save PID
+    echo "$pid" > "$pid_file"
+    
+    # Wait a moment and check if process is still running
+    sleep 2  # Increased wait time
+    if ! kill -0 "$pid" 2>/dev/null; then
+        log_error "Failed to start $service_name"
+        rm -f "$pid_file"
+        return 1
+    fi
+    
+    # Additional check: verify the port is actually listening
+    local retries=0
+    while [[ $retries -lt 10 ]]; do
+        if lsof -ti :"$port" &>/dev/null; then
+            log_success "$service_name started successfully (PID: $pid)"
+            return 0
+        fi
+        sleep 1
+        ((retries++))
+    done
+    
+    log_error "Failed to start $service_name - port $port not listening"
+    kill "$pid" 2>/dev/null || true
+    rm -f "$pid_file"
+    return 1
+}
+
+start_gateway() {
+    if start_service "Docker MCP Gateway" "$GATEWAY_PORT" \
+        "docker mcp gateway run --transport streaming --port $GATEWAY_PORT > /dev/null 2>&1"; then
+        echo -e "Gateway URL: ${BLUE}http://localhost:$GATEWAY_PORT${NC}"
+        return 0
+    else
+        return 1
+    fi
+}
+
+start_mcpo_docker() {
+    if start_service "MCPO Docker MCP" "$DOCKER_MCP_PORT" \
+        "uvx mcpo --port $DOCKER_MCP_PORT -- npx mcp-remote http://localhost:$GATEWAY_PORT --allow-http > /dev/null 2>&1"; then
+        echo -e "MCPO URL: ${BLUE}http://localhost:$DOCKER_MCP_PORT${NC}"
+        return 0
+    else
+        return 1
+    fi
+}
+
+start_archon() {
+   log_info "Starting Archon container..."
+   docker compose -f /home/lfontanez/dev/archon/docker-compose.yml start
+   echo -e "Archon: ${BLUE}http://localhost:$ARCHON_PORT${NC}"
+   return 0
+}
+
+stop_archon() {
+    log_info "Stopping Archon container..."
+    docker compose -f /home/lfontanez/dev/archon/docker-compose.yml stop
+    echo -e "Archon stopped!"
+}
+
+start_mcpo_archon() {
+    if start_service "MCPO Archon" "$ARCHON_MCP_PORT" \
+        "mcpo --port $ARCHON_MCP_PORT -- npx mcp-remote http://localhost:$ARCHON_PORT/mcp --allow-http > /dev/null 2>&1"; then
+        echo -e "MCPO URL: ${BLUE}http://localhost:$ARCHON_MCP_PORT${NC}"
+        return 0
+    else
+        return 1
+    fi
+}
+
+start_crawl4ai() {
+    log_info "Starting Crawl4Ai container..."
+    docker container start crawl4ai
+    echo -e "Docker: ${BLUE}http://localhost:$C4AI_PORT${NC}"
+    return 0
+}
+
+stop_crawl4ai() {
+    log_info "Stopping Archon container..."
+    docker container stop crawl4ai
+    echo -e "Crawl4Ai stopped!"
+}
+
+start_mcpo_crawl4ai() {
+    if start_service "MCPO Crawl4Ai" "$C4AI_MCP_PORT" \
+        "mcpo --port $C4AI_MCP_PORT -- npx mcp-remote http://localhost:$C4AI_PORT/mcp/sse --allow-http > /dev/null 2>&1"; then
+        echo -e "MCPO URL: ${BLUE}http://localhost:$C4AI_MCP_PORT${NC}"
+        return 0
+    else
+        return 1
+    fi
+}
+
+start_all() {
+    show_ascii
+    check_dependencies
+    create_pid_dir
+    
+    # Kill existing services
+    kill_all
+    
+    local gateway_started=false
+    local docker_mcp_started=false
+    local archon_started=false
+    local archon_mcp_started=false
+    local c4ai_started=false
+    local c4ai_mcp_started=false
+    
+    # Start gateway first
+    if start_gateway; then
+        gateway_started=true
+        sleep 5  # Wait for gateway to be ready
+        
+        if start_mcpo_docker; then
+            docker_mcp_started=true
+        fi
+    fi
+    # Start Archon container first
+    if start_archon; then
+        archon_started=true
+        sleep 15  # Wait for container to be ready
+        
+        # Start MCPO services
+        if start_mcpo_archon; then
+            archon_mcp_started=true
+        fi   
+    fi 
+    # Start Crawl4ai container first
+    if start_crawl4ai; then
+        c4ai_started=true
+        sleep 10  # Wait for container to be ready
+          
+        # Start C4AI services
+        if start_mcpo_crawl4ai; then
+            c4ai_mcp_started=true
+        fi      
+    fi 
+    
+    # Report results
+    echo ""
+    if [[ "$gateway_started" == true && "$archon_started" == true && "$c4ai_started" == true && "$archon_mcp_started" == true && "$c4ai_mcp_started" == true && "$docker_mcp_started" == true ]]; then
+        log_success "All services started successfully!"
+    elif [[ "$gateway_started" == true && "$archon_started" == true ]]; then
+        log_warning "Some MCPO services failed to start!"
+        if [[ "$docker_mcp_started" == false ]]; then
+            log_error "MCPO Docker MCP failed to start"
+        fi
+        if [[ "$archon_mcp_started" == false ]]; then
+            log_error "MCPO Archon failed to start"
+        fi
+        if [[ "$c4ai_mcp_started" == false ]]; then
+            log_error "MCPO Crawl4Ai failed to start"
+        fi        
+    else
+        log_error "Failed to start - stopping all services"
+        kill_by_port
+        exit 1
+    fi
+    
+    show_status
+}
+
+# Enhanced status display
+show_status() {
+    echo -e "\n${BLUE}Service Status:${NC}"
+    
+    for port in "${PORTS[@]}"; do
+        if lsof -ti :"$port" &>/dev/null; then
+            echo -e "  Port $port: ${GREEN}Running${NC}"
+        else
+            echo -e "  Port $port: ${RED}Stopped${NC}"
+        fi
+    done
+    
+    echo ""
+    echo -e "${BLUE}Service URLs:${NC}"
+    if lsof -ti :"$GATEWAY_PORT" &>/dev/null; then
+        echo -e "  Gateway: ${GREEN}https://localhost:$GATEWAY_PORT${NC}"
+    fi
+    if lsof -ti :"$ARCHON_PORT" &>/dev/null; then
+        echo -e "  Archon: ${GREEN}https://localhost:$ARCHON_PORT${NC}"
+    fi
+    if lsof -ti :"$C4AI_PORT" &>/dev/null; then
+        echo -e "  Crawl4Ai: ${GREEN}https://localhost:$C4AI_PORT${NC}"
+    fi
+    if lsof -ti :"$DOCKER_MCP_PORT" &>/dev/null; then
+        echo -e "  MCPO Docker: ${GREEN}http://localhost:$DOCKER_MCP_PORT${NC}"
+    fi
+    if lsof -ti :"$ARCHON_MCP_PORT" &>/dev/null; then
+        echo -e "  MCPO Archon: ${GREEN}http://localhost:$ARCHON_MCP_PORT${NC}"
+    fi
+    if lsof -ti :"$C4AI_MCP_PORT" &>/dev/null; then
+        echo -e "  MCPO Crawl4ai: ${GREEN}http://localhost:$C4AI_MCP_PORT${NC}"
+    fi
+}
+
+show_help() {
+    show_ascii
+    echo -e "${BLUE}Usage:${NC} $SCRIPT_NAME [OPTIONS]"
+    echo ""
+    echo -e "${BLUE}Options:${NC}"
+    echo -e "  ${YELLOW}-h${NC}, ${YELLOW}--help${NC}           Show this help message and exit"
+    echo -e "  ${YELLOW}-s${NC}, ${YELLOW}--start${NC}          Start all MCP services"
+    echo -e "  ${YELLOW}-k${NC}, ${YELLOW}--kill${NC}           Kill existing MCP services by port"
+    echo -e "  ${YELLOW}-a${NC}, ${YELLOW}--ascii${NC}          Display ASCII logo"
+    echo -e "  ${YELLOW}--status${NC}              Show service status"
+    echo ""
+    echo -e "${BLUE}Examples:${NC}"
+    echo "  $SCRIPT_NAME --start"
+    echo "  $SCRIPT_NAME --kill"
+    echo "  $SCRIPT_NAME --status"
+    echo "  $SCRIPT_NAME --ascii"
+}
+
+main() {
+    if [[ $# -eq 0 ]]; then
+        show_help
+        exit 0
+    fi
+    
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                show_help
+                exit 0
+                ;;
+            -s|--start)
+                start_all
+                exit 0
+                ;;
+            -k|--kill)
+                kill_by_port
+                exit 0
+                ;;
+            -a|--ascii)
+                show_ascii
+                exit 0
+                ;;
+            --status)
+                show_status
+                exit 0
+                ;;
+            *)
+                log_error "Unknown option: '$1'"
+                echo ""
+                show_help
+                exit 1
+                ;;
+        esac
+    done
+}
+
+# Trap to clean up on script exit
+trap 'echo -e "\n${YELLOW}Script interrupted${NC}"' INT TERM
+
+# Execute main function
+main "$@"
