@@ -23,6 +23,7 @@ readonly ARCHON_MCPO_PORT=7000
 readonly DOCKER_MCPO_PORT=7001
 readonly C4AI_MCPO_PORT=7002
 readonly GMAIL_MCPO_PORT=7003
+readonly DOCKER_CONTEXT="desktop-linux"
 
 # ASCII Docker Whale Logo
 readonly BLUE_WHALE=$(cat << 'EOF'
@@ -40,6 +41,35 @@ log_info() { echo -e "${INFO} $*${NC}"; }
 log_success() { echo -e "${SUCCESS} ${GREEN}$*${NC}"; }
 log_error() { echo -e "${ERROR} ${RED}$*${NC}" >&2; }
 log_warning() { echo -e "${WARNING} ${YELLOW}$*${NC}"; }
+
+# Function to ensure Docker context is set correctly
+ensure_docker_context() {
+    log_info "Setting Docker context to '$DOCKER_CONTEXT'..."
+    
+    # Check if the context exists
+    if ! docker context ls --format '{{.Name}}' | grep -q "^${DOCKER_CONTEXT}$"; then
+        log_error "Docker context '$DOCKER_CONTEXT' does not exist!"
+        log_error "Available contexts:"
+        docker context ls
+        exit 1
+    fi
+    
+    # Set the Docker context
+    if ! docker context use "$DOCKER_CONTEXT" &>/dev/null; then
+        log_error "Failed to set Docker context to '$DOCKER_CONTEXT'"
+        exit 1
+    fi
+    
+    # Verify the context was set
+    local current_context
+    current_context=$(docker context show 2>/dev/null)
+    if [[ "$current_context" != "$DOCKER_CONTEXT" ]]; then
+        log_error "Docker context verification failed. Expected '$DOCKER_CONTEXT', got '$current_context'"
+        exit 1
+    fi
+    
+    log_success "Docker context set to '$DOCKER_CONTEXT'"
+}
 
 # Function to display ASCII logo with custom colors
 show_ascii() {
@@ -204,7 +234,7 @@ start_mcpo_docker() {
 
 start_archon() {
    log_info "Starting Archon container..."
-   docker compose -f /home/lfontanez/dev/archon/docker-compose.yml start
+   docker --context "$DOCKER_CONTEXT" compose -f /home/lfontanez/dev/archon/docker-compose.yml start
    echo -e "Archon UI: ${BLUE}http://localhost:3737${NC}"
    echo -e "Archon MCP: ${BLUE}http://localhost:$ARCHON_PORT${NC}"
    return 0
@@ -212,7 +242,7 @@ start_archon() {
 
 stop_archon() {
     log_info "Stopping Archon container..."
-    docker compose -f /home/lfontanez/dev/archon/docker-compose.yml stop
+    docker --context "$DOCKER_CONTEXT" compose -f /home/lfontanez/dev/archon/docker-compose.yml stop
     echo -e "Archon stopped!"
 }
 
@@ -229,7 +259,7 @@ start_mcpo_archon() {
 
 start_crawl4ai() {
     log_info "Starting Crawl4Ai container..."
-    docker container start crawl4ai
+    docker --context "$DOCKER_CONTEXT" container start crawl4ai
     echo -e "Crawl4Ai Playground: ${BLUE}http://localhost:$C4AI_PORT/playground/${NC}"
     echo -e "Crawl4Ai MCP: ${BLUE}http://localhost:$C4AI_PORT${NC}"
     return 0
@@ -237,7 +267,7 @@ start_crawl4ai() {
 
 stop_crawl4ai() {
     log_info "Stopping Crawl4Ai container..."
-    docker container stop crawl4ai
+    docker --context "$DOCKER_CONTEXT" container stop crawl4ai
     echo -e "Crawl4Ai stopped!"
 }
 
@@ -265,6 +295,7 @@ start_mcpo_gmail() {
 
 start_all() {
     show_ascii
+    ensure_docker_context
     check_dependencies
     create_pid_dir
     
@@ -342,6 +373,17 @@ start_all() {
 # Enhanced status display
 show_status() {
     show_ascii
+    
+    # Display current Docker context
+    local current_context
+    current_context=$(docker context show 2>/dev/null || echo "unknown")
+    echo -e "\n${BLUE}Docker Context:${NC}"
+    if [[ "$current_context" == "$DOCKER_CONTEXT" ]]; then
+        echo -e "  Current context: ${GREEN}$current_context${NC}"
+    else
+        echo -e "  Current context: ${YELLOW}$current_context${NC} ${RED}(Expected: $DOCKER_CONTEXT)${NC}"
+    fi
+    
     echo -e "\n${BLUE}Service Status:${NC}"
     
     # Check MCPO ports
@@ -357,14 +399,14 @@ show_status() {
     echo -e "\n${BLUE}Container Status:${NC}"
     
     # Check Archon container
-    if docker compose -f /home/lfontanez/dev/archon/docker-compose.yml ps | grep -q "Up"; then
+    if docker --context "$DOCKER_CONTEXT" compose -f /home/lfontanez/dev/archon/docker-compose.yml ps | grep -q "Up"; then
         echo -e "  Archon Container: ${GREEN}Running${NC}"
     else
         echo -e "  Archon Container: ${RED}Stopped${NC}"
     fi
     
     # Check Crawl4ai container
-    if docker container inspect -f '{{.State.Running}}' crawl4ai 2>/dev/null | grep -q "true"; then
+    if docker --context "$DOCKER_CONTEXT" container inspect -f '{{.State.Running}}' crawl4ai 2>/dev/null | grep -q "true"; then
         echo -e "  Crawl4ai Container: ${GREEN}Running${NC}"
     else
         echo -e "  Crawl4ai Container: ${RED}Stopped${NC}"
