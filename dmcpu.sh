@@ -15,13 +15,14 @@ readonly WARNING="⚠️"
 # Configuration
 readonly SCRIPT_NAME="$(basename "$0")"
 readonly PID_DIR="/tmp/dockermcp"
-readonly PORTS=(8811 7000 7001 7002)
+readonly PORTS=(7000 7001 7002 7003)
 readonly GATEWAY_PORT=8811
 readonly ARCHON_PORT=8051
 readonly C4AI_PORT=11235
-readonly ARCHON_MCP_PORT=7000
-readonly DOCKER_MCP_PORT=7001
-readonly C4AI_MCP_PORT=7002
+readonly ARCHON_MCPO_PORT=7000
+readonly DOCKER_MCPO_PORT=7001
+readonly C4AI_MCPO_PORT=7002
+readonly GMAIL_MCPO_PORT=7003
 
 # ASCII Docker Whale Logo
 readonly BLUE_WHALE=$(cat << 'EOF'
@@ -180,19 +181,21 @@ start_service() {
 }
 
 start_gateway() {
-    if start_service "Docker MCP Gateway" "$GATEWAY_PORT" \
-        "docker mcp gateway run --transport streaming --port $GATEWAY_PORT > /dev/null 2>&1"; then
-        echo -e "Gateway URL: ${BLUE}http://localhost:$GATEWAY_PORT${NC}"
+
+#    if start_service "Docker MCP Gateway" "$GATEWAY_PORT" \
+#        "docker mcp gateway run --transport streaming --port $GATEWAY_PORT > /dev/null 2>&1"; then
+#        echo -e "Gateway URL: ${BLUE}http://localhost:$GATEWAY_PORT${NC}"
         return 0
-    else
-        return 1
-    fi
+#    else
+#        return 1
+#    fi
 }
 
 start_mcpo_docker() {
-    if start_service "MCPO Docker MCP" "$DOCKER_MCP_PORT" \
-        "uvx mcpo --port $DOCKER_MCP_PORT -- npx mcp-remote http://localhost:$GATEWAY_PORT --allow-http > /dev/null 2>&1"; then
-        echo -e "MCPO URL: ${BLUE}http://localhost:$DOCKER_MCP_PORT${NC}"
+    if start_service "MCPO Docker MCP" "$DOCKER_MCPO_PORT" \
+        "uvx mcpo --port $DOCKER_MCPO_PORT -- docker mcp gateway run > /dev/null 2>&1"; then
+        echo -e "OpenAi Compatible Tool Docs: ${GREEN}http://localhost:$DOCKER_MCPO_PORT/docs/${NC}"
+	echo -e "MCPO URL: ${BLUE}http://localhost:$DOCKER_MCPO_PORT${NC}"
         return 0
     else
         return 1
@@ -202,7 +205,8 @@ start_mcpo_docker() {
 start_archon() {
    log_info "Starting Archon container..."
    docker compose -f /home/lfontanez/dev/archon/docker-compose.yml start
-   echo -e "Archon: ${BLUE}http://localhost:$ARCHON_PORT${NC}"
+   echo -e "Archon UI: ${BLUE}http://localhost:3737${NC}"
+   echo -e "Archon MCP: ${BLUE}http://localhost:$ARCHON_PORT${NC}"
    return 0
 }
 
@@ -213,9 +217,10 @@ stop_archon() {
 }
 
 start_mcpo_archon() {
-    if start_service "MCPO Archon" "$ARCHON_MCP_PORT" \
-        "mcpo --port $ARCHON_MCP_PORT -- npx mcp-remote http://localhost:$ARCHON_PORT/mcp --allow-http > /dev/null 2>&1"; then
-        echo -e "MCPO URL: ${BLUE}http://localhost:$ARCHON_MCP_PORT${NC}"
+    if start_service "MCPO Archon" "$ARCHON_MCPO_PORT" \
+        "mcpo --port $ARCHON_MCPO_PORT -- npx mcp-remote http://localhost:$ARCHON_PORT/mcp --allow-http > /dev/null 2>&1"; then
+        echo -e "OpenAI Compatible Tool Docs: ${GREEN}http://localhost:$ARCHON_MCPO_PORT/docs/${NC}"
+        echo -e "MCPO URL: ${BLUE}http://localhost:$ARCHON_MCPO_PORT${NC}"
         return 0
     else
         return 1
@@ -225,20 +230,33 @@ start_mcpo_archon() {
 start_crawl4ai() {
     log_info "Starting Crawl4Ai container..."
     docker container start crawl4ai
-    echo -e "Docker: ${BLUE}http://localhost:$C4AI_PORT${NC}"
+    echo -e "Crawl4Ai Playground: ${BLUE}http://localhost:$C4AI_PORT/playground/${NC}"
+    echo -e "Crawl4Ai MCP: ${BLUE}http://localhost:$C4AI_PORT${NC}"
     return 0
 }
 
 stop_crawl4ai() {
-    log_info "Stopping Archon container..."
+    log_info "Stopping Crawl4Ai container..."
     docker container stop crawl4ai
     echo -e "Crawl4Ai stopped!"
 }
 
 start_mcpo_crawl4ai() {
-    if start_service "MCPO Crawl4Ai" "$C4AI_MCP_PORT" \
-        "mcpo --port $C4AI_MCP_PORT -- npx mcp-remote http://localhost:$C4AI_PORT/mcp/sse --allow-http > /dev/null 2>&1"; then
-        echo -e "MCPO URL: ${BLUE}http://localhost:$C4AI_MCP_PORT${NC}"
+    if start_service "MCPO Crawl4Ai" "$C4AI_MCPO_PORT" \
+        "mcpo --port $C4AI_MCPO_PORT -- npx mcp-remote http://localhost:$C4AI_PORT/mcp/sse --allow-http > /dev/null 2>&1"; then
+        echo -e "OpenAI Compatible Tool Docs: ${GREEN}http://localhost:$C4AI_MCPO_PORT/docs/${NC}"
+        echo -e "MCPO URL: ${BLUE}http://localhost:$C4AI_MCPO_PORT${NC}"
+        return 0
+    else
+        return 1
+    fi
+}
+
+start_mcpo_gmail() {
+    if start_service "MCPO gMail" "$GMAIL_MCPO_PORT" \
+        "uvx mcpo --port $GMAIL_MCPO_PORT -- npx @gongrzhe/server-gmail-autoauth-mcp > /dev/null 2>&1"; then
+        echo -e "OpenAI Compatible Tool Docs: ${GREEN}http://localhost:$GMAIL_MCPO_PORT/docs/${NC}"
+        echo -e "MCPO URL: ${BLUE}http://localhost:$GMAIL_MCPO_PORT${NC}"
         return 0
     else
         return 1
@@ -254,29 +272,30 @@ start_all() {
     kill_all
     
     local gateway_started=false
-    local docker_mcp_started=false
+    local docker_mcpo_started=false
     local archon_started=false
-    local archon_mcp_started=false
+    local archon_mcpo_started=false
     local c4ai_started=false
-    local c4ai_mcp_started=false
+    local c4ai_mcpo_started=false
+    local gmail_mcpo_started=false
     
     # Start gateway first
     if start_gateway; then
         gateway_started=true
-        sleep 5  # Wait for gateway to be ready
+        sleep 20  # Wait for gateway to be ready
         
         if start_mcpo_docker; then
-            docker_mcp_started=true
+            docker_mcpo_started=true
         fi
     fi
     # Start Archon container first
     if start_archon; then
         archon_started=true
-        sleep 15  # Wait for container to be ready
+        sleep 20  # Wait for container to be ready
         
         # Start MCPO services
         if start_mcpo_archon; then
-            archon_mcp_started=true
+            archon_mcpo_started=true
         fi   
     fi 
     # Start Crawl4ai container first
@@ -286,28 +305,34 @@ start_all() {
           
         # Start C4AI services
         if start_mcpo_crawl4ai; then
-            c4ai_mcp_started=true
+            c4ai_mcpo_started=true
         fi      
     fi 
-    
+    # Start gMail services
+    if start_mcpo_gmail; then
+        gmail_mcpo_started=true
+    fi    
     # Report results
     echo ""
-    if [[ "$gateway_started" == true && "$archon_started" == true && "$c4ai_started" == true && "$archon_mcp_started" == true && "$c4ai_mcp_started" == true && "$docker_mcp_started" == true ]]; then
+    if [[ "$gateway_started" == true && "$archon_started" == true && "$c4ai_started" == true && "$archon_mcpo_started" == true && "$c4ai_mcpo_started" == true && "$docker_mcpo_started" == true && "$gmail_mcpo_started" == true ]]; then
         log_success "All services started successfully!"
     elif [[ "$gateway_started" == true && "$archon_started" == true ]]; then
         log_warning "Some MCPO services failed to start!"
-        if [[ "$docker_mcp_started" == false ]]; then
+        if [[ "$docker_mcpo_started" == false ]]; then
             log_error "MCPO Docker MCP failed to start"
         fi
-        if [[ "$archon_mcp_started" == false ]]; then
+        if [[ "$archon_mcpo_started" == false ]]; then
             log_error "MCPO Archon failed to start"
         fi
-        if [[ "$c4ai_mcp_started" == false ]]; then
+        if [[ "$c4ai_mcpo_started" == false ]]; then
             log_error "MCPO Crawl4Ai failed to start"
-        fi        
+        fi  
+        if [[ "$gmail_mcpo_started" == false ]]; then
+            log_error "MCPO gMail failed to start"
+        fi  
     else
         log_error "Failed to start - stopping all services"
-        kill_by_port
+        kill_all
         exit 1
     fi
     
@@ -316,6 +341,7 @@ start_all() {
 
 # Enhanced status display
 show_status() {
+    show_ascii
     echo -e "\n${BLUE}Service Status:${NC}"
     
     # Check MCPO ports
@@ -345,23 +371,43 @@ show_status() {
     fi
     
     echo -e "\n${BLUE}Service URLs:${NC}"
-    if lsof -ti :"$GATEWAY_PORT" &>/dev/null; then
-        echo -e "  Gateway: ${GREEN}https://localhost:$GATEWAY_PORT${NC}"
-    fi
     if lsof -ti :"$ARCHON_PORT" &>/dev/null; then
-        echo -e "  Archon: ${GREEN}https://localhost:$ARCHON_PORT${NC}"
+        echo -e "  Archon MCP: ${GREEN}http://localhost:$ARCHON_PORT/mcp${NC}"
+        echo -e "  UI: ${GREEN}http://localhost:3737${NC}"
     fi
+    echo "- - -"
+    if lsof -ti :"$ARCHON_MCPO_PORT" &>/dev/null; then
+        echo -e "  MCPO Archon: ${GREEN}http://localhost:$ARCHON_MCPO_PORT${NC}"
+        echo -e "  OpenApi JSON: ${BLUE}http://localhost:$ARCHON_MCPO_PORT/openapi.json${NC}"
+        echo -e "  Auto-docs: ${GREEN}http://localhost:$ARCHON_MCPO_PORT/docs${NC}"
+    fi
+#    echo "- - -"
+#    if lsof -ti :"$GATEWAY_PORT" &>/dev/null; then
+#        echo -e "  Docker MCP Gateway: ${GREEN}http://localhost:$GATEWAY_PORT/mcp${NC}"
+#        echo -e "  ${GREEN}Configure your MCP servers in Docker Desktop${NC}"
+#    fi
+    echo "- - -"
+    if lsof -ti :"$DOCKER_MCPO_PORT" &>/dev/null; then
+        echo -e "  MCPO Docker: ${GREEN}http://localhost:$DOCKER_MCPO_PORT${NC}"
+        echo -e "  OpenApi JSON: ${BLUE}http://localhost:$DOCKER_MCPO_PORT/openapi.json${NC}"
+        echo -e "  Auto-docs: ${GREEN}http://localhost:$DOCKER_MCPO_PORT/docs${NC}"
+    fi
+    echo "- - -"
     if lsof -ti :"$C4AI_PORT" &>/dev/null; then
-        echo -e "  Crawl4Ai: ${GREEN}https://localhost:$C4AI_PORT${NC}"
+        echo -e "  Crawl4Ai MCP: ${GREEN}http://localhost:$C4AI_PORT/mcp/sse${NC}"
+        echo -e "  Playground: ${GREEN}http://localhost:$C4AI_PORT/playground/${NC}"
     fi
-    if lsof -ti :"$DOCKER_MCP_PORT" &>/dev/null; then
-        echo -e "  MCPO Docker: ${GREEN}http://localhost:$DOCKER_MCP_PORT${NC}"
+    echo "- - -" 
+    if lsof -ti :"$C4AI_MCPO_PORT" &>/dev/null; then
+        echo -e "  MCPO Crawl4ai: ${GREEN}http://localhost:$C4AI_MCPO_PORT${NC}"
+        echo -e "  OpenApi JSON: ${BLUE}http://localhost:$C4AI_MCPO_PORT/openapi.json${NC}"
+        echo -e "  Auto-docs: ${GREEN}http://localhost:$C4AI_MCPO_PORT/docs${NC}"
     fi
-    if lsof -ti :"$ARCHON_MCP_PORT" &>/dev/null; then
-        echo -e "  MCPO Archon: ${GREEN}http://localhost:$ARCHON_MCP_PORT${NC}"
-    fi
-    if lsof -ti :"$C4AI_MCP_PORT" &>/dev/null; then
-        echo -e "  MCPO Crawl4ai: ${GREEN}http://localhost:$C4AI_MCP_PORT${NC}"
+    echo "- - -"
+    if lsof -ti :"$GMAIL_MCPO_PORT" &>/dev/null; then
+        echo -e "  MCPO gMail: ${GREEN}http://localhost:$GMAIL_MCPO_PORT${NC}"
+        echo -e "  OpenApi JSON: ${BLUE}http://localhost:$GMAIL_MCPO_PORT/openapi.json${NC}"
+        echo -e "  Auto-docs: ${GREEN}http://localhost:$GMAIL_MCPO_PORT/docs${NC}"
     fi
 }
 
@@ -372,7 +418,7 @@ show_help() {
     echo -e "${BLUE}Options:${NC}"
     echo -e "  ${YELLOW}-h${NC}, ${YELLOW}--help${NC}           Show this help message and exit"
     echo -e "  ${YELLOW}-s${NC}, ${YELLOW}--start${NC}          Start all MCP services"
-    echo -e "  ${YELLOW}-k${NC}, ${YELLOW}--kill${NC}           Kill existing MCP services by port"
+    echo -e "  ${YELLOW}-k${NC}, ${YELLOW}--kill${NC}           Kill all existing MCP services"
     echo -e "  ${YELLOW}-a${NC}, ${YELLOW}--ascii${NC}          Display ASCII logo"
     echo -e "  ${YELLOW}--status${NC}              Show service status"
     echo ""
@@ -393,32 +439,40 @@ main() {
         case "$1" in
             -h|--help)
                 show_help
+		echo ""
                 exit 0
                 ;;
             -s|--start)
                 start_all
+                echo ""
                 exit 0
                 ;;
             -k|--kill)
-                kill_by_port
+                kill_all
+                echo ""
                 exit 0
                 ;;
             -a|--ascii)
                 show_ascii
+                echo ""
                 exit 0
                 ;;
             --status)
                 show_status
+                echo ""
                 exit 0
                 ;;
             *)
                 log_error "Unknown option: '$1'"
                 echo ""
                 show_help
+                echo ""
                 exit 1
                 ;;
         esac
     done
+    echo ".\n"
+    echo ".\n"
 }
 
 # Trap to clean up on script exit
